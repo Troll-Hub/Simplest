@@ -21,21 +21,22 @@ permissions:
 env:
   ZIP_PATH: ${{ github.event.inputs.zip_path || 'BLE_Packet_Studio_2_Termux_Project.zip' }}
   APP_NAME: BLE-Packet-Studio
-  APP_VERSION: 2.0
+  APP_VERSION: '2.0'
 
 jobs:
   build:
     name: Compilar APK debug
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
 
     steps:
       - name: Checkout del repositorio
         uses: actions/checkout@v4
 
       - name: Verificar que existe el zip
-        run: |
-          test -f "$ZIP_PATH" || { echo "No se encontró $ZIP_PATH"; exit 1; }
+        run: test -f "$ZIP_PATH" || { echo "No se encontró $ZIP_PATH"; exit 1; }
 
       - name: Descomprimir proyecto
         run: |
@@ -46,7 +47,7 @@ jobs:
           echo "PROJECT_DIR=$(dirname "$SETTINGS")" >> "$GITHUB_ENV"
           echo "Proyecto en: $(dirname "$SETTINGS")"
 
-      - name: Aplicar cambios de versión
+      - name: Aplicar versión (versionCode = número de ejecución)
         run: |
           APP_GRADLE="$PROJECT_DIR/app/build.gradle"
           sed -i -E "s/versionCode [0-9]+/versionCode ${GITHUB_RUN_NUMBER}/" "$APP_GRADLE"
@@ -54,18 +55,18 @@ jobs:
           grep -E "version(Code|Name)" "$APP_GRADLE"
 
       - name: Configurar JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Configurar Android SDK
-        uses: android-actions/setup-android@v3
-
+      # No se usa android-actions/setup-android: su paquete por defecto 'tools' ya no existe
+      # y hacía fallar el paso. Se usa el SDK preinstalado del runner.
       - name: Instalar plataforma 35 y build-tools
         run: |
-          yes | sdkmanager --licenses > /dev/null
-          sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Configurar Gradle 8.10.2
         uses: gradle/actions/setup-gradle@v4
