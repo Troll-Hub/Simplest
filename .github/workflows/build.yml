@@ -4,7 +4,7 @@ on:
   push:
     branches: [ main ]
     paths:
-      - 'BLE_Packet_Studio_2_Termux_Project.zip'
+      - 'BLE_term.zip'
       - '.github/workflows/build.yml'
     tags:
       - 'v*'
@@ -13,13 +13,13 @@ on:
       zip_path:
         description: 'Ruta del zip dentro del repositorio'
         required: false
-        default: 'BLE_Packet_Studio_2_Termux_Project.zip'
+        default: 'BLE_term.zip'
 
 permissions:
   contents: write
 
 env:
-  ZIP_PATH: ${{ github.event.inputs.zip_path || 'BLE_Packet_Studio_2_Termux_Project.zip' }}
+  ZIP_PATH: ${{ github.event.inputs.zip_path || 'BLE_term.zip' }}
   APP_NAME: BLE-Packet-Studio
   APP_VERSION: '2.0'
 
