@@ -1,89 +1,98 @@
-name: Build APK desde ZIP
+name: Build BLE Packet Studio
 
 on:
   push:
     branches: [ main ]
-    tags: [ 'v*' ]
-  pull_request:
+    paths:
+      - 'BLE_Packet_Studio_2_Termux_Project.zip'
+      - '.github/workflows/build.yml'
+    tags:
+      - 'v*'
   workflow_dispatch:
     inputs:
-      zip_prefix:
-        description: 'Cómo empieza el nombre del ZIP'
+      zip_path:
+        description: 'Ruta del zip dentro del repositorio'
         required: false
-        default: 'OpenTrace'
-
-env:
-  # Cambia 'OpenTrace' por el comienzo del nombre de tu ZIP
-  ZIP_PREFIX: ${{ github.event.inputs.zip_prefix || 'OpenTrace' }}
+        default: 'BLE_Packet_Studio_2_Termux_Project.zip'
 
 permissions:
   contents: write
 
+env:
+  ZIP_PATH: ${{ github.event.inputs.zip_path || 'BLE_Packet_Studio_2_Termux_Project.zip' }}
+  APP_NAME: BLE-Packet-Studio
+  APP_VERSION: 2.0
+
 jobs:
   build:
+    name: Compilar APK debug
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout del repositorio
+        uses: actions/checkout@v4
 
-      - name: Buscar y descomprimir el ZIP
-        id: src
-        shell: bash
+      - name: Verificar que existe el zip
         run: |
-          set -euo pipefail
-          mapfile -t zips < <(find . -type f -iname "${ZIP_PREFIX}*.zip" \
-            -not -path './.git/*' -not -path './_src/*' | sort -V)
+          test -f "$ZIP_PATH" || { echo "No se encontró $ZIP_PATH"; exit 1; }
 
-          if [ ${#zips[@]} -eq 0 ]; then
-            if ls settings.gradle* >/dev/null 2>&1; then
-              echo "No hay ZIP que empiece por '$ZIP_PREFIX'; se compila el repo tal cual."
-              echo "dir=." >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            echo "::error::No se encontró ningún ZIP cuyo nombre empiece por '$ZIP_PREFIX'"
-            exit 1
-          fi
+      - name: Descomprimir proyecto
+        run: |
+          rm -rf work && mkdir work
+          unzip -q "$ZIP_PATH" -d work
+          SETTINGS=$(find work -name settings.gradle -not -path '*/build/*' | head -n 1)
+          test -n "$SETTINGS" || { echo "No se encontró settings.gradle en el zip"; exit 1; }
+          echo "PROJECT_DIR=$(dirname "$SETTINGS")" >> "$GITHUB_ENV"
+          echo "Proyecto en: $(dirname "$SETTINGS")"
 
-          zip="${zips[-1]}"   # si hay varios, el último por orden de versión
-          echo "ZIP elegido: $zip"
-          rm -rf _src && mkdir _src
-          unzip -q -o "$zip" -d _src
+      - name: Aplicar cambios de versión
+        run: |
+          APP_GRADLE="$PROJECT_DIR/app/build.gradle"
+          sed -i -E "s/versionCode [0-9]+/versionCode ${GITHUB_RUN_NUMBER}/" "$APP_GRADLE"
+          sed -i -E "s/versionName '[^']*'/versionName '${APP_VERSION}.${GITHUB_RUN_NUMBER}'/" "$APP_GRADLE"
+          grep -E "version(Code|Name)" "$APP_GRADLE"
 
-          settings=$(find _src -maxdepth 5 \( -name 'settings.gradle' -o -name 'settings.gradle.kts' \) \
-            -not -path '*/__MACOSX/*' | head -n 1)
-          if [ -z "$settings" ]; then
-            echo "::error::El ZIP no contiene settings.gradle(.kts)"
-            exit 1
-          fi
-          dir=$(dirname "$settings")
-          echo "Proyecto en: $dir"
-          echo "dir=$dir" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/setup-java@v4
+      - name: Configurar JDK 17
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: '17'
 
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: 8.9
+      - name: Configurar Android SDK
+        uses: android-actions/setup-android@v3
 
-      - name: Compilar (debug)
-        working-directory: ${{ steps.src.outputs.dir }}
+      - name: Instalar plataforma 35 y build-tools
         run: |
-          if [ -f ./gradlew ]; then
-            chmod +x ./gradlew
-            ./gradlew assembleDebug --stacktrace
-          else
-            gradle assembleDebug --stacktrace
-          fi
+          yes | sdkmanager --licenses > /dev/null
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools"
 
-      - uses: actions/upload-artifact@v4
+      - name: Configurar Gradle 8.10.2
+        uses: gradle/actions/setup-gradle@v4
         with:
-          name: APK-debug
-          path: ${{ steps.src.outputs.dir }}/**/build/outputs/apk/**/*.apk
+          gradle-version: 8.10.2
 
-      - name: Publicar release (tags v*)
+      - name: Compilar assembleDebug
+        run: |
+          cd "$PROJECT_DIR"
+          gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Renombrar APK
+        run: |
+          mkdir -p dist
+          cp "$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk" \
+             "dist/${APP_NAME}-${APP_VERSION}.${GITHUB_RUN_NUMBER}-debug.apk"
+          ls -lh dist
+
+      - name: Subir APK como artefacto
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.APP_NAME }}-debug
+          path: dist/*.apk
+          retention-days: 14
+
+      - name: Crear release si es un tag v*
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: ${{ steps.src.outputs.dir }}/**/build/outputs/apk/**/*.apk
+          files: dist/*.apk
